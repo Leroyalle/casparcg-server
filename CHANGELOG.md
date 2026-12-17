@@ -1,3 +1,14 @@
+Unreleased (fork: feat/afcmd)
+==========================================
+
+### Producers
+##### Improvements
+* FFmpeg: `CALL <ch>-<layer> AFCMD <target> <command> <arg>` sends a runtime command to a filter in the layer's audio (AF) graph,
+  e.g. `CALL 1-1 AFCMD volume@v3 volume 0`. Target is the filter instance name (`<filter>@<label>` in the AF string).
+  The last value per target+command is re-applied whenever the audio graph is rebuilt (SEEK, LOOP).
+  Failures (unknown target or command) are logged as warnings only; the AMCP reply is always `202 CALL OK`.
+
+
 CasparCG 2.5.1 Stable
 ==========================================
 
