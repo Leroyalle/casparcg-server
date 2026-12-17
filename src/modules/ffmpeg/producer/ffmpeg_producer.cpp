@@ -184,6 +184,14 @@ struct ffmpeg_producer : public core::frame_producer
             producer_->seek(seek);
 
             result = std::to_wstring(seek);
+        } else if (boost::iequals(cmd, L"afcmd")) {
+            if (params.size() != 4) {
+                CASPAR_LOG(warning) << print() << L" AFCMD expects 3 parameters: <target> <command> <arg>";
+                CASPAR_THROW_EXCEPTION(user_error()
+                                       << msg_info(L"AFCMD expects 3 parameters: <target> <command> <arg>"));
+            }
+
+            producer_->afcmd(u8(params.at(1)), u8(params.at(2)), u8(params.at(3)));
         } else {
             CASPAR_THROW_EXCEPTION(invalid_argument());
         }

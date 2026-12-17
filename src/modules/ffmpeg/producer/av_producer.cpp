@@ -51,6 +51,7 @@ extern "C" {
 #include <atomic>
 #include <deque>
 #include <iomanip>
+#include <map>
 #include <memory>
 #include <queue>
 #include <sstream>
@@ -739,6 +740,17 @@ struct AVProducer::Impl
     std::string afilter_;
     std::string vfilter_;
 
+    struct FilterCommand
+    {
+        std::string target;
+        std::string cmd;
+        std::string arg;
+    };
+
+    std::vector<FilterCommand> afcmd_queue_;
+    boost::mutex               afcmd_mutex_;
+    std::map<std::pair<std::string, std::string>, std::string> afcmd_values_;
+
     int                              seekable_ = 2;
     core::frame_geometry::scale_mode scale_mode_;
     int64_t                          frame_count_    = 0;
@@ -888,6 +900,8 @@ struct AVProducer::Impl
         int warning_debounce = 0;
 
         while (!thread_.interruption_requested()) {
+            apply_afcmd_queue();
+
             {
                 const auto seek = seek_.exchange(AV_NOPTS_VALUE);
 
@@ -1129,6 +1143,12 @@ struct AVProducer::Impl
         return av_rescale_q(frame_time_, TIME_BASE_Q, format_tb_);
     }
 
+    void afcmd(std::string target, std::string cmd, std::string arg)
+    {
+        boost::lock_guard<boost::mutex> lock(afcmd_mutex_);
+        afcmd_queue_.push_back({std::move(target), std::move(cmd), std::move(arg)});
+    }
+
     void loop(bool loop)
     {
         CASPAR_SCOPE_EXIT { update_state(); };
@@ -1176,6 +1196,40 @@ struct AVProducer::Impl
     }
 
   private:
+    void apply_afcmd_queue()
+    {
+        std::vector<FilterCommand> queue;
+        {
+            boost::lock_guard<boost::mutex> lock(afcmd_mutex_);
+            queue.swap(afcmd_queue_);
+        }
+
+        for (auto& c : queue) {
+            if (send_afcmd(c.target, c.cmd, c.arg)) {
+                afcmd_values_[{c.target, c.cmd}] = c.arg;
+            }
+        }
+    }
+
+    bool send_afcmd(const std::string& target, const std::string& cmd, const std::string& arg)
+    {
+        if (!audio_filter_.graph) {
+            CASPAR_LOG(warning) << print() << " AFCMD " << target << " " << cmd << ": no audio filter graph";
+            return false;
+        }
+
+        char res[256] = {0};
+        auto ret      = avfilter_graph_send_command(
+            audio_filter_.graph.get(), target.c_str(), cmd.c_str(), arg.c_str(), res, sizeof(res), 0);
+        if (ret < 0) {
+            char err[AV_ERROR_MAX_STRING_SIZE] = {0};
+            av_strerror(ret, err, sizeof(err));
+            CASPAR_LOG(warning) << print() << " AFCMD " << target << " " << cmd << " " << arg << " failed: " << err;
+            return false;
+        }
+        return true;
+    }
+
     bool want_packet()
     {
         return std::any_of(decoders_.begin(), decoders_.end(), [](auto& p) { return p.second.want_packet(); });
@@ -1289,6 +1343,10 @@ struct AVProducer::Impl
         for (auto& key : keys) {
             decoders_.erase(key);
         }
+
+        for (auto& p : afcmd_values_) {
+            send_afcmd(p.first.first, p.first.second, p.second);
+        }
     }
 
     std::string print() const
@@ -1338,6 +1396,12 @@ bool AVProducer::is_ready() { return impl_->is_ready(); }
 AVProducer& AVProducer::seek(int64_t time)
 {
     impl_->seek(time);
+    return *this;
+}
+
+AVProducer& AVProducer::afcmd(std::string target, std::string cmd, std::string arg)
+{
+    impl_->afcmd(std::move(target), std::move(cmd), std::move(arg));
     return *this;
 }
 

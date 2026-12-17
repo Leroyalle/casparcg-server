@@ -35,6 +35,8 @@ class AVProducer
     AVProducer& seek(int64_t time);
     int64_t     time() const;
 
+    AVProducer& afcmd(std::string target, std::string cmd, std::string arg);
+
     AVProducer& loop(bool loop);
     bool        loop() const;
 
